@@ -1,11 +1,11 @@
 <template>
 	<view class="page">
 			<!-- 自定义顶栏：全屏时隐藏，避免横屏仍占一半黑边 -->
-			<view v-if="!customFullscreen" class="detail-nav" :style="detailNavStyle">
+			<view v-if="controlsVisible && !drawerOpen" class="detail-nav detail-nav-overlay" :style="detailNavStyle">
 				<view class="detail-nav-back" hover-class="fs-btn-press" @click="goBack">
 					<text class="detail-nav-back-text">‹</text>
 				</view>
-				<text class="detail-nav-title">详情</text>
+				<text class="detail-nav-title">{{detail != null ? ('第 ' + currentEp + ' 集') : '详情'}}</text>
 				<view class="detail-nav-side"></view>
 			</view>
 			<!-- #ifdef APP-IOS -->
@@ -40,7 +40,7 @@
 							:show-progress="false"
 							:show-loading="true"
 							:enable-progress-gesture="false"
-							object-fit="contain"
+							:object-fit="fillMode ? 'cover' : 'contain'"
 							@play="onVideoPlay"
 							@pause="onVideoPause"
 							@ended="onVideoEnded"
@@ -76,38 +76,15 @@
 							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="toggleFsOrientation">
 								<text class="fs-btn-text">{{fsLandscape ? '竖屏' : '横屏'}}</text>
 							</view>
-							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="exitCustomFullscreen">
-								<text class="fs-btn-text">退出</text>
+							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="toggleFillMode">
+								<text class="fs-btn-text">{{fillMode ? '完整' : '铺满'}}</text>
 							</view>
 						</view>
-						<view v-else-if="playUrl.length > 0 && controlsVisible" class="fs-btn" hover-class="fs-btn-press" @click.stop="toggleCustomFullscreen">
-							<text class="fs-btn-text">竖屏全屏</text>
-						</view>
-						<view v-if="customFullscreen && !videoPlaying && !speedBoost && playUrl.length > 0" class="center-play" @click.stop="togglePlayPause">
+												<view v-if="customFullscreen && !videoPlaying && !speedBoost && playUrl.length > 0" class="center-play" @click.stop="togglePlayPause">
 							<text class="center-play-icon">▶</text>
 						</view>
 						<view v-if="speedBoost" class="speed-badge">
 							<text class="speed-badge-text">2×</text>
-						</view>
-						<!-- 拖动预览：迷你 video 跟手 seek，画面随进度变（封面只作垫底） -->
-						<view v-if="seeking" class="seek-preview" :style="seekPreviewStyle">
-							<view class="seek-preview-frame" :style="'width:' + previewW + 'px;height:' + previewH + 'px'">
-								<hg-cover :src="detail!.cover" :width="previewW" :height="previewH" :radius="6"></hg-cover>
-								<video
-									id="detailSeekPreview"
-									class="seek-preview-video"
-									:style="'width:' + previewW + 'px;height:' + previewH + 'px'"
-									:src="playUrl"
-									:muted="true"
-									:controls="false"
-									:show-center-play-btn="false"
-									:show-play-btn="false"
-									:autoplay="false"
-									:enable-progress-gesture="false"
-									object-fit="cover"
-								></video>
-							</view>
-							<text class="seek-preview-time">{{seekPreviewTimeText}} / {{formatTime(playDuration)}}</text>
 						</view>
 						<!-- #ifdef APP-IOS -->
 						<view
@@ -162,7 +139,7 @@
 				</view>
 
 				<!-- 标题 + 互动；全屏时卸掉，避免横屏仍占布局 -->
-				<view v-if="!customFullscreen" class="header-strip">
+				<view v-if="controlsVisible && !drawerOpen" class="header-strip header-overlay">
 					<text class="title" :style="titleFontStyle" :max-lines="1">{{detail!.title}}</text>
 					<view class="act-row">
 						<view class="act" :class="liked ? 'act-on' : ''" hover-class="act-hover" @click="toggleLike">
@@ -207,7 +184,17 @@
 					</view>
 				</view>
 
-				<view v-if="!customFullscreen" class="body-panel" :style="bodyPanelStyle">
+				<view v-if="drawerOpen" class="body-panel body-drawer" :style="bodyPanelStyle">
+					<view class="drawer-head">
+						<view class="drawer-tabs">
+							<text class="drawer-tab" :class="bodyTab == 0 ? 'drawer-tab-on' : ''" @click="switchBodyTab(0)">简介</text>
+							<text class="drawer-tab" :class="bodyTab == 1 ? 'drawer-tab-on' : ''" @click="switchBodyTab(1)">选集</text>
+							<text class="drawer-tab" :class="bodyTab == 2 ? 'drawer-tab-on' : ''" @click="switchBodyTab(2)">{{commentTabLabel}}</text>
+						</view>
+						<view class="drawer-close" hover-class="fs-btn-press" @click="closeDrawer">
+							<text class="drawer-close-text">✕</text>
+						</view>
+					</view>
 					<!-- #ifdef APP -->
 					<scroll-view
 						class="body-scroll"
@@ -357,7 +344,11 @@
 	const videoAspect = ref(0.5625)
 	const playerH = ref(240)
 	/** 应用内全屏：保留页面手势，原生全屏长按倍速无效。默认竖屏沉浸，可一键切横屏 */
-	const customFullscreen = ref(false)
+	const customFullscreen = ref(true)
+	/** 选集/简介/评论抽屉 */
+	const drawerOpen = ref(false)
+	/** true=铺满裁切 false=完整显示 */
+	const fillMode = ref(false)
 	const fsLandscape = ref(false)
 	/** 进度条 / 全屏按钮：有操作显示，闲置自动藏 */
 	const controlsVisible = ref(true)
@@ -455,6 +446,13 @@
 		cmtInputPadStyle.value = 'padding-bottom:' + cmtInputPad + 'px'
 		syncPlayerBoxStyles()
 		if (customFullscreen.value) {
+			const dims = fsBoxDims()
+			const drawerH = Math.floor(dims[1] * (fsLandscape.value ? 0.85 : 0.62))
+			bodyPanelStyle.value = 'height:' + drawerH + 'px'
+			const dInputH = bodyTab.value == 2 ? (CMT_INPUT_H + cmtInputPad) : 0
+			const dScrollH = drawerH - 54 - dInputH
+			bodyScrollStyle.value = 'height:' + (dScrollH > 120 ? dScrollH : 120) + 'px'
+			titleFontStyle.value = fontStyle(18)
 			return
 		}
 		const rateExtra = showRatePanel.value ? 120 : 0
@@ -706,6 +704,8 @@
 	}
 
 	async function selectEp(ep: number, locked: boolean) {
+		drawerOpen.value = false
+		bumpControls(true)
 		if (locked) {
 			uni.showToast({ title: '该集暂不可播', icon: 'none' })
 			return
@@ -849,14 +849,6 @@
 		}
 	}
 
-	function seekPreviewPlayer(t: number) {
-		try {
-			const ctx = uni.createVideoContext('detailSeekPreview')
-			ctx.seek(t)
-			ctx.pause()
-		} catch (_) { }
-	}
-
 	function doLiveSeek(t: number) {
 		lastLiveSeekMs = Date.now()
 		lastLiveSeekT = t
@@ -867,7 +859,6 @@
 		} catch (err) {
 			console.log('[detail] liveSeek ' + err)
 		}
-		seekPreviewPlayer(t)
 	}
 
 	function queueLiveSeek(t: number, force: boolean) {
@@ -906,12 +897,12 @@
 
 	function scheduleControlsHide() {
 		clearControlsHideTimer()
-		if (seeking.value || !videoPlaying.value || speedBoost.value) {
+		if (seeking.value || !videoPlaying.value || speedBoost.value || drawerOpen.value || showRatePanel.value) {
 			return
 		}
 		controlsHideTimer = setTimeout(() => {
 			controlsHideTimer = 0
-			if (seeking.value || !videoPlaying.value || speedBoost.value) {
+			if (seeking.value || !videoPlaying.value || speedBoost.value || drawerOpen.value || showRatePanel.value) {
 				return
 			}
 			controlsVisible.value = false
@@ -958,12 +949,6 @@
 		} catch (_) { }
 		const t0 = r * playDuration.value
 		queueLiveSeek(t0, true)
-		// 预览 video 刚挂载，稍后再 seek 一次才能出帧
-		setTimeout(() => {
-			if (seeking.value) {
-				seekPreviewPlayer(seekUiRatio.value * playDuration.value)
-			}
-		}, 80)
 		haptic('light')
 	}
 
@@ -1164,6 +1149,17 @@
 		setTimeout(() => {
 			relayoutAfterOrient()
 		}, 700)
+	}
+
+	function toggleFillMode() {
+		fillMode.value = !fillMode.value
+		bumpControls(true)
+		haptic('light')
+	}
+
+	function closeDrawer() {
+		drawerOpen.value = false
+		bumpControls(true)
 	}
 
 	function toggleCustomFullscreen() {
@@ -1683,7 +1679,11 @@
 		if (tab < 0 || tab > 2) {
 			return
 		}
+		drawerOpen.value = true
+		clearControlsHideTimer()
+		controlsVisible.value = true
 		if (bodyTab.value == tab) {
+			syncDetailLayout()
 			if (tab == 2 && (commentsEp.value != currentEp.value || comments.value.length == 0)) {
 				loadComments(true)
 			}
@@ -1860,7 +1860,9 @@
 	})
 
 	onShow(() => {
+		customFullscreen.value = true
 		syncDetailLayout()
+		applyFullscreenChrome(true)
 		refreshBrightness()
 		pageVisible.value = true
 		// 详情非 Tab 页：收起液态玻璃，避免挡住播放器底部控件
@@ -1877,7 +1879,9 @@
 
 	onHide(() => {
 		clearGestureTimers()
-		exitCustomFullscreen()
+		drawerOpen.value = false
+		fsLandscape.value = false
+		applyFullscreenChrome(false)
 		endSpeedBoost()
 		persistProgress(true)
 		resumeOnShow = playUrl.value.length > 0
@@ -1893,7 +1897,7 @@
 	onUnload(() => {
 		clearControlsHideTimer()
 		clearGestureTimers()
-		exitCustomFullscreen()
+		applyFullscreenChrome(false)
 		endSpeedBoost()
 		persistProgress(true)
 		resumeOnShow = false
@@ -1903,8 +1907,12 @@
 	})
 
 	onBackPress((): boolean => {
-		if (customFullscreen.value) {
-			exitCustomFullscreen()
+		if (drawerOpen.value) {
+			closeDrawer()
+			return true
+		}
+		if (fsLandscape.value) {
+			toggleFsOrientation()
 			return true
 		}
 		return false
@@ -2004,6 +2012,66 @@
 		flex-direction: column;
 		background-color: #12141a;
 	}
+	.detail-nav-overlay {
+		position: fixed;
+		left: 0;
+		right: 0;
+		top: 0;
+		z-index: 2100;
+		background-color: rgba(0, 0, 0, 0.35);
+	}
+	.header-overlay {
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 52px;
+		z-index: 2050;
+		background-color: transparent;
+		border-bottom-width: 0;
+		padding-bottom: 4px;
+	}
+	.body-drawer {
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 2200;
+		background-color: rgba(18, 20, 26, 0.97);
+		border-top-left-radius: 16px;
+		border-top-right-radius: 16px;
+		overflow: hidden;
+	}
+	.drawer-head {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		height: 54px;
+		padding-left: 16px;
+		padding-right: 10px;
+		border-bottom-width: 1px;
+		border-bottom-style: solid;
+		border-bottom-color: #232833;
+		flex-shrink: 0;
+	}
+	.drawer-tabs { flex-direction: row; align-items: center; }
+	.drawer-tab {
+		color: #8A8E96;
+		font-size: 15px;
+		font-weight: bold;
+		margin-right: 22px;
+		padding-top: 8px;
+		padding-bottom: 8px;
+	}
+	.drawer-tab-on { color: #E8C27A; }
+	.drawer-close {
+		width: 40px;
+		height: 40px;
+		align-items: center;
+		justify-content: center;
+		border-radius: 20px;
+		background-color: rgba(255, 255, 255, 0.08);
+	}
+	.drawer-close-text { color: #F2F3F5; font-size: 15px; }
 	.body-scroll {
 		width: 100%;
 		background-color: #12141a;
@@ -2073,7 +2141,7 @@
 	.fs-hud {
 		position: absolute;
 		right: 16px;
-		top: 16px;
+		top: 104px;
 		z-index: 16;
 		flex-direction: row;
 		align-items: center;
@@ -2501,4 +2569,8 @@
 		font-size: 15px;
 	}
 	/* #endif */
+	.header-overlay .title { color: #FFFFFF; }
+	.header-overlay .act { background-color: rgba(0, 0, 0, 0.45); }
+	.header-overlay .body-tab-text { color: rgba(255, 255, 255, 0.75); }
+	.header-overlay .rate-panel { background-color: rgba(18, 20, 26, 0.92); border-radius: 12px; padding: 10px 12px; }
 </style>
