@@ -1,0 +1,9 @@
+/**
+ * 媒体音量比例 0~1；不支持的平台返回 -1。
+ */
+export type GetMediaVolumeRatio = () => number
+
+/**
+ * 设置媒体音量比例 0~1，返回实际生效比例；不支持的平台返回 -1。
+ */
+export type SetMediaVolumeRatio = (ratio: number) => number

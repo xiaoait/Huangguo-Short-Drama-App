@@ -133,8 +133,7 @@ jobs:
 
           New-Item -ItemType Directory -Path (Join-Path $pwd "dist") -Force | Out-Null
           $targets = @(
-            @{ Abi = "arm64-v8a"; File = "HGV8a.apk" },
-            @{ Abi = "armeabi-v7a"; File = "HGV7a.apk" }
+            @{ Abi = "arm64-v8a"; File = "HGV8a.apk" }
           )
           foreach ($target in $targets) {
             Write-Host "云打包 $($target.File) $($target.Abi)"
@@ -155,7 +154,7 @@ jobs:
               unimpads = $false
               ignoreWarnings = $true
               android = @{
-                packagename = "com.huanguo"
+                packagename = "com.wumian.huangguo"
                 androidpacktype = "0"
                 certalias = "huangguo"
                 certfile = $keystore
@@ -189,7 +188,6 @@ jobs:
           name: apks
           path: |
             dist/HGV8a.apk
-            dist/HGV7a.apk
             dist-version.txt
           if-no-files-found: error
 
@@ -243,5 +241,4 @@ jobs:
             gh release create "$tag" --title "$tag" --notes-file release-notes.md
           fi
           test -f dist/HGV8a.apk
-          test -f dist/HGV7a.apk
-          gh release upload "$tag" dist/HGV8a.apk dist/HGV7a.apk --clobber
+          gh release upload "$tag" dist/HGV8a.apk --clobber

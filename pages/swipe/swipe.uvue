@@ -18,7 +18,7 @@
 			:circular="false"
 			:current="current"
 			:duration="260"
-			:disable-touch="speedBoost || seeking || commentOpen"
+			:disable-touch="speedBoost || seeking || commentOpen || swiperLock"
 			@change="onSwiperChange"
 		>
 			<swiper-item v-for="(item, idx) in items" :key="item.id + '_' + item.ep">
@@ -54,7 +54,7 @@
 						@timeupdate="onTimeUpdate(idx, $event)"
 					></video>
 
-					<!-- 透明手势层：短触暂停、长按倍速（不用 click，避免与 longpress 互斥） -->
+					<!-- 透明手势层：单击暂停、双击左右±10秒/中间清屏、横拖快进退、边缘竖滑亮度音量、长按倍速 -->
 					<view
 						v-if="idx == current && !commentOpen"
 						class="tap-layer"
@@ -66,7 +66,7 @@
 					></view>
 
 					<!-- 顶栏：剧集模式可返回推荐流 -->
-					<view class="nav" :style="navStyle">
+					<view v-if="!clearMode" class="nav" :style="navStyle">
 						<view v-if="seriesMode" class="nav-back" hover-class="nav-press" @click.stop="exitSeries">
 							<text class="nav-back-text">‹</text>
 						</view>
@@ -77,6 +77,11 @@
 					<!-- 长按倍速提示：顶栏下方居中，不挡画面主体 -->
 					<view v-if="idx == current && speedBoost" class="speed-badge" :style="speedBadgeStyle">
 						<text class="speed-badge-text">2×</text>
+					</view>
+
+					<!-- 手势提示：亮度/音量/快进退 -->
+					<view v-if="idx == current && gestureHudVisible" class="gesture-hud">
+						<text class="gesture-hud-text">{{gestureHudText}}</text>
 					</view>
 
 					<!-- 暂停指示 -->
@@ -91,14 +96,14 @@
 					</view>
 
 					<!-- 左下标题：倍速 / 拖进度时隐藏，避免挡住预览 -->
-					<view v-if="!(idx == current && (speedBoost || seeking))" class="hud-info" :style="hudInfoStyle">
+					<view v-if="!clearMode && !(idx == current && (speedBoost || seeking))" class="hud-info" :style="hudInfoStyle">
 						<text class="badge-ep" v-if="item.episodeCount > 0">第 {{item.ep}} / {{item.episodeCount}} 集</text>
 						<text class="title" max-lines="2">{{item.title}}</text>
 						<text class="meta">{{metaLine(item)}}</text>
 					</view>
 
 					<!-- 右侧四按钮：倍速 / 拖进度时隐藏 -->
-					<view v-if="!(idx == current && (speedBoost || seeking))" class="hud-actions" :style="hudActionsStyle">
+					<view v-if="!clearMode && !(idx == current && (speedBoost || seeking))" class="hud-actions" :style="hudActionsStyle">
 						<view class="act" :class="item.liked ? 'act-active' : ''" hover-class="act-press" @click.stop="toggleLike(idx)">
 							<text class="act-mark act-icon" :class="item.liked ? 'act-mark-like' : ''">{{item.liked ? '♥' : '♡'}}</text>
 							<text class="act-label">{{item.liked ? '已赞' : '点赞'}}</text>
@@ -125,7 +130,7 @@
 
 					<!-- 底进度：默认极淡细线，拖动时再展开 -->
 					<view
-						v-if="idx == current && item.playUrl.length > 0 && !speedBoost"
+						v-if="idx == current && item.playUrl.length > 0 && !speedBoost && (!clearMode || seeking)"
 						class="prog-wrap"
 						:class="seeking ? 'prog-wrap-on' : ''"
 						:style="progWrapStyle"
@@ -152,8 +157,8 @@
 					</view>
 
 					<!-- 首屏上滑提示 -->
-					<view v-if="idx == 0 && showSwipeHint" class="swipe-hint" :class="hintAnimOn ? 'swipe-hint-on' : ''" :style="hintStyle">
-						<text class="swipe-hint-text">{{seriesMode ? '上滑切换下一集 · 长按 2 倍速' : '上滑切换 · 长按 2 倍速'}}</text>
+					<view v-if="idx == 0 && showSwipeHint && !clearMode" class="swipe-hint" :class="hintAnimOn ? 'swipe-hint-on' : ''" :style="hintStyle">
+						<text class="swipe-hint-text">{{seriesMode ? '上滑切换下一集 · 长按 2 倍速 · 双击中间清屏' : '上滑切换 · 长按 2 倍速 · 双击中间清屏'}}</text>
 					</view>
 				</view>
 			</swiper-item>
@@ -246,6 +251,11 @@
 	import { ensureEndpointReady, selectFastestEndpoint } from '../../common/http/endpoint-probe.uts'
 	import { installLiquidTabBar, syncLiquidTabIndex, uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
 	import { getTabBottomGap, getWindowWidth, getWindowHeight, getStatusBarHeight, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
+	import {
+		DOUBLE_TAP_MS, GESTURE_LOCK_PX, DOUBLE_TAP_SEEK_SEC,
+		clampNum, dragSeekDelta, refreshBrightness,
+		getBrightnessRatio, setBrightnessRatio, getVolumeRatio, setVolumeRatio
+	} from '../../common/playback/player-gesture.uts'
 	import {
 		EASE_DRAWER, EASE_OUT,
 		DUR_SHEET_IN, DUR_SHEET_OUT, DUR_SHEET_SNAP,
@@ -420,6 +430,23 @@
 	let gestureLastX = 0
 	let gestureLastY = 0
 	const GESTURE_MOVE_CANCEL = 22
+	/** 清屏模式：藏标题/右栏/进度/底栏，只留画面 */
+	const clearMode = ref(false)
+	/** 手势锁定时禁止 swiper 切集（边缘竖滑/横拖时） */
+	const swiperLock = ref(false)
+	const gestureHudText = ref('')
+	const gestureHudVisible = ref(false)
+	let gestureHudTimer: number = 0
+	/** 0 未判定 / 1 横拖快进退 / 2 亮度 / 3 音量 / 4 放行切集 */
+	let gestureMode = 0
+	let gStartCurrent = 0
+	let gStartBright = 0
+	let gStartVol = 0
+	let gDragTarget = -1
+	let tapTimer: number = 0
+	let lastTapZone = -1
+	let accumSeekDelta = 0
+	let lastAccumAt = 0
 	const SPEED_FAST = 2.0
 	const SPEED_NORMAL = 1.0
 
@@ -1085,6 +1112,130 @@
 		return 0
 	}
 
+	// ---- 播放器手势：单击 / 双击左右±10秒·中间清屏 / 横拖 / 边缘亮度音量 / 长按2× ----
+	function showGestureHud(text: string, hideMs: number = 700) {
+		gestureHudText.value = text
+		gestureHudVisible.value = true
+		if (gestureHudTimer != 0) {
+			clearTimeout(gestureHudTimer)
+		}
+		gestureHudTimer = setTimeout(() => {
+			gestureHudTimer = 0
+			gestureHudVisible.value = false
+		}, hideMs) as number
+	}
+
+	function clearGestureTimers() {
+		if (tapTimer != 0) {
+			clearTimeout(tapTimer)
+			tapTimer = 0
+		}
+		if (gestureHudTimer != 0) {
+			clearTimeout(gestureHudTimer)
+			gestureHudTimer = 0
+		}
+		gestureHudVisible.value = false
+		lastTapZone = -1
+		gestureMode = 0
+		swiperLock.value = false
+	}
+
+	/** 0 左 / 1 中 / 2 右 */
+	function tapZoneOf(x: number): number {
+		if (winW.value <= 0) {
+			return 1
+		}
+		if (x < winW.value / 3) {
+			return 0
+		}
+		if (x > winW.value * 2 / 3) {
+			return 2
+		}
+		return 1
+	}
+
+	function setClearMode(on: boolean) {
+		clearMode.value = on
+		try {
+			if (on) {
+				uninstallLiquidTabBar()
+				uni.hideTabBar({ animation: false })
+			} else {
+				installLiquidTabBar()
+				syncLiquidTabIndex('/pages/swipe/swipe')
+			}
+		} catch (_) { }
+		haptic('light')
+	}
+
+	function seekCurrentTo(idx: number, t: number) {
+		const dur = playDuration.value
+		if (dur <= 0) {
+			return
+		}
+		const target = clampNum(t, 0, Math.max(0, dur - 0.5))
+		try {
+			const ctx = uni.createVideoContext('swipeVideo' + idx)
+			ctx.seek(target)
+			if (!paused.value) {
+				ctx.play()
+			}
+		} catch (err) {
+			console.log('[swipe] gesture seek ' + err)
+		}
+		playCurrent.value = target
+		uiPlayCurrent.value = target
+	}
+
+	function doubleTapSeek(idx: number, zone: number) {
+		if (playDuration.value <= 0) {
+			return
+		}
+		const delta = zone == 2 ? DOUBLE_TAP_SEEK_SEC : -DOUBLE_TAP_SEEK_SEC
+		const now = Date.now()
+		if (now - lastAccumAt > 900 || (accumSeekDelta > 0) != (delta > 0)) {
+			accumSeekDelta = 0
+		}
+		accumSeekDelta += delta
+		lastAccumAt = now
+		seekCurrentTo(idx, playCurrent.value + delta)
+		showGestureHud((accumSeekDelta > 0 ? '快进 +' : '后退 ') + Math.abs(accumSeekDelta) + '秒', 700)
+		haptic('light')
+	}
+
+	/** 单击延迟判定：等双击窗口过完才执行，保证双击不误暂停/误恢复 */
+	function handleTap(idx: number, zone: number) {
+		if (tapTimer != 0) {
+			clearTimeout(tapTimer)
+			tapTimer = 0
+			const prevZone = lastTapZone
+			lastTapZone = -1
+			if (zone != 1 && prevZone != 1) {
+				doubleTapSeek(idx, zone)
+			} else if (prevZone == zone && zone == 1) {
+				setClearMode(!clearMode.value)
+			} else if (clearMode.value) {
+				setClearMode(false)
+			} else {
+				togglePause(idx)
+			}
+			return
+		}
+		lastTapZone = zone
+		tapTimer = setTimeout(() => {
+			tapTimer = 0
+			lastTapZone = -1
+			if (idx != current.value) {
+				return
+			}
+			if (clearMode.value) {
+				setClearMode(false)
+			} else {
+				togglePause(idx)
+			}
+		}, DOUBLE_TAP_MS) as number
+	}
+
 	function onGestureStart(e: UniTouchEvent) {
 		if (seeking.value || commentOpen.value || speedBoost.value) {
 			gestureActive = false
@@ -1092,23 +1243,80 @@
 		}
 		gestureActive = true
 		longPressFired = false
+		gestureMode = 0
 		gestureDownAt = Date.now()
 		gestureDownX = touchPageX(e)
 		gestureDownY = touchPageY(e)
 		gestureLastX = gestureDownX
 		gestureLastY = gestureDownY
+		gStartCurrent = playCurrent.value
+		gDragTarget = -1
+		refreshBrightness()
+		// 左右边缘起手先锁住切集，竖滑调亮度/音量不被 swiper 抢走
+		const edge = winW.value * 0.2
+		if (gestureDownX < edge || gestureDownX > winW.value - edge) {
+			swiperLock.value = true
+		}
 	}
 
 	function onGestureMove(e: UniTouchEvent) {
-		if (!gestureActive) {
+		if (!gestureActive || speedBoost.value || longPressFired) {
 			return
 		}
 		gestureLastX = touchPageX(e)
 		gestureLastY = touchPageY(e)
+		const dx = gestureLastX - gestureDownX
+		const dy = gestureLastY - gestureDownY
+		if (gestureMode == 0) {
+			if (Math.abs(dx) < GESTURE_LOCK_PX && Math.abs(dy) < GESTURE_LOCK_PX) {
+				return
+			}
+			if (Math.abs(dx) >= Math.abs(dy)) {
+				if (playDuration.value <= 0) {
+					gestureMode = 4
+					return
+				}
+				gestureMode = 1
+				swiperLock.value = true
+				wasPlayingBeforeSeek = !paused.value
+				seeking.value = true
+				syncSeekPreviewUi(playDuration.value > 0 ? gStartCurrent / playDuration.value : 0)
+				dismissSwipeHint()
+			} else {
+				const edge = winW.value * 0.2
+				if (gestureDownX < edge) {
+					gestureMode = 2
+					gStartBright = getBrightnessRatio()
+				} else if (gestureDownX > winW.value - edge) {
+					gestureMode = 3
+					gStartVol = getVolumeRatio()
+				} else {
+					// 中间竖滑放行给 swiper 切集
+					gestureMode = 4
+					return
+				}
+			}
+		}
+		if (gestureMode == 1) {
+			const delta = dragSeekDelta(dx, winW.value)
+			const target = clampNum(gStartCurrent + delta, 0, Math.max(0, playDuration.value - 0.5))
+			gDragTarget = target
+			syncSeekPreviewUi(playDuration.value > 0 ? target / playDuration.value : 0)
+			const rounded = Math.round(delta)
+			showGestureHud((rounded >= 0 ? '快进 +' : '后退 ') + Math.abs(rounded) + '秒  ' + formatTime(target), 1200)
+		} else if (gestureMode == 2) {
+			const span = winH.value > 0 ? winH.value * 0.7 : 400
+			const ratio = setBrightnessRatio(gStartBright - dy / span)
+			showGestureHud('亮度 ' + Math.round(ratio * 100) + '%', 1200)
+		} else if (gestureMode == 3) {
+			const span = winH.value > 0 ? winH.value * 0.7 : 400
+			const ratio = setVolumeRatio(gStartVol - dy / span)
+			showGestureHud('音量 ' + Math.round(ratio * 100) + '%', 1200)
+		}
 	}
 
 	function onLongPressSpeed(idx: number) {
-		if (!gestureActive || idx != current.value || seeking.value || commentOpen.value) {
+		if (!gestureActive || idx != current.value || seeking.value || commentOpen.value || gestureMode != 0) {
 			return
 		}
 		const it = items.value[idx]
@@ -1146,13 +1354,42 @@
 			endSpeedBoost()
 			gestureActive = false
 			longPressFired = false
+			gestureMode = 0
+			swiperLock.value = false
 			return
 		}
 		if (!gestureActive) {
+			swiperLock.value = false
 			return
 		}
 		gestureActive = false
-		if (seeking.value || commentOpen.value || idx != current.value) {
+		swiperLock.value = false
+		if (commentOpen.value || idx != current.value) {
+			gestureMode = 0
+			return
+		}
+		if (gestureMode == 1) {
+			// 横拖松手才真正跳，播放/暂停状态保持不变
+			if (gDragTarget >= 0 && Math.abs(gDragTarget - gStartCurrent) >= 0.5) {
+				seekCurrentTo(idx, gDragTarget)
+			}
+			seeking.value = false
+			wasPlayingBeforeSeek = false
+			showGestureHud(gestureHudText.value, 500)
+			gestureMode = 0
+			gDragTarget = -1
+			return
+		}
+		if (gestureMode == 2 || gestureMode == 3) {
+			showGestureHud(gestureHudText.value, 500)
+			gestureMode = 0
+			return
+		}
+		if (gestureMode == 4) {
+			gestureMode = 0
+			return
+		}
+		if (seeking.value) {
 			return
 		}
 		const dx = gestureLastX - gestureDownX
@@ -1164,15 +1401,22 @@
 		if (dt < 30 || dt > 450) {
 			return
 		}
-		togglePause(idx)
+		handleTap(idx, tapZoneOf(gestureDownX))
 	}
 
 	function onGestureCancel() {
 		if (speedBoost.value || longPressFired) {
 			endSpeedBoost()
 		}
+		if (gestureMode == 1) {
+			seeking.value = false
+			wasPlayingBeforeSeek = false
+		}
 		gestureActive = false
 		longPressFired = false
+		gestureMode = 0
+		gDragTarget = -1
+		swiperLock.value = false
 	}
 
 	function togglePause(idx: number) {
@@ -1909,9 +2153,14 @@
 	onShow(() => {
 		syncSwipeLayout()
 		pageVisible.value = true
+		refreshBrightness()
 		try {
-			installLiquidTabBar()
-			syncLiquidTabIndex('/pages/swipe/swipe')
+			if (clearMode.value) {
+				uninstallLiquidTabBar()
+			} else {
+				installLiquidTabBar()
+				syncLiquidTabIndex('/pages/swipe/swipe')
+			}
 		} catch (_) { }
 		if (seriesMode.value) {
 			resumeCurrentIfNeeded()
@@ -1932,6 +2181,8 @@
 	})
 
 	onHide(() => {
+		clearGestureTimers()
+		clearMode.value = false
 		if (commentOpen.value) {
 			closeComments()
 		}
@@ -1947,6 +2198,8 @@
 	})
 
 	onUnload(() => {
+		clearGestureTimers()
+		clearMode.value = false
 		if (speedBoost.value) {
 			setRate(current.value, SPEED_NORMAL)
 			speedBoost.value = false
@@ -2071,6 +2324,26 @@
 		border-color: rgba(232, 194, 122, 0.55);
 	}
 
+	.gesture-hud {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 42%;
+		align-items: center;
+		z-index: 30;
+		pointer-events: none;
+	}
+	.gesture-hud-text {
+		color: #F2F3F5;
+		font-size: 15px;
+		font-weight: bold;
+		background-color: rgba(0, 0, 0, 0.6);
+		padding: 8px 18px;
+		border-radius: 16px;
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(232, 194, 122, 0.55);
+	}
 	.pause-badge {
 		position: absolute;
 		left: 0;

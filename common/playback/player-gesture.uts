@@ -1,0 +1,107 @@
+/**
+ * 播放器手势共用件：亮度 / 音量读写与拖动换算。
+ * 详情页与刷剧页共用同一套数值，保证手感一致。
+ */
+import { getMediaVolumeRatio, setMediaVolumeRatio } from '@/uni_modules/hg-player'
+
+/** 双击判定窗口（毫秒）：单击动作等这么久确认不是双击 */
+export const DOUBLE_TAP_MS = 280
+/** 手指移动超过此距离（px）才判定方向，之前按点按/长按处理 */
+export const GESTURE_LOCK_PX = 14
+/** 横拖满一屏对应的秒数 */
+export const DRAG_SEEK_FULL_SEC = 60
+/** 双击左右快进退秒数 */
+export const DOUBLE_TAP_SEEK_SEC = 10
+
+export function clamp01(v: number): number {
+	if (v < 0) {
+		return 0
+	}
+	if (v > 1) {
+		return 1
+	}
+	return v
+}
+
+export function clampNum(v: number, lo: number, hi: number): number {
+	if (v < lo) {
+		return lo
+	}
+	if (v > hi) {
+		return hi
+	}
+	return v
+}
+
+/** 横拖位移换算成秒：右拖为正（快进），左拖为负（快退） */
+export function dragSeekDelta(dx: number, screenW: number): number {
+	if (screenW <= 0) {
+		return 0
+	}
+	return dx / screenW * DRAG_SEEK_FULL_SEC
+}
+
+// ---- 亮度：uni API 对当前页面 Activity 生效，不改系统亮度 ----
+let cachedBrightness = -1
+
+export function refreshBrightness(): void {
+	try {
+		uni.getScreenBrightness({
+			success: (res: any) => {
+				const v = res.value as number
+				if (v != null && v >= 0 && v <= 1) {
+					cachedBrightness = v
+				}
+			}
+		})
+	} catch (_) { }
+}
+
+/** 当前亮度比例；未知时先按 0.5 起步并异步刷新缓存 */
+export function getBrightnessRatio(): number {
+	if (cachedBrightness < 0) {
+		refreshBrightness()
+		return 0.5
+	}
+	return cachedBrightness
+}
+
+export function setBrightnessRatio(v: number): number {
+	// 下限留 0.02，避免滑到全黑找不到手势区
+	const next = clampNum(v, 0.02, 1)
+	cachedBrightness = next
+	try {
+		uni.setScreenBrightness({ value: next })
+	} catch (_) { }
+	return next
+}
+
+// ---- 音量：系统媒体音量（Android 原生），不支持时用缓存值兜底显示 ----
+let cachedVolume = -1
+
+export function getVolumeRatio(): number {
+	try {
+		const v = getMediaVolumeRatio()
+		if (v >= 0) {
+			cachedVolume = v
+			return v
+		}
+	} catch (_) { }
+	if (cachedVolume < 0) {
+		cachedVolume = 0.5
+	}
+	return cachedVolume
+}
+
+export function setVolumeRatio(v: number): number {
+	const next = clamp01(v)
+	try {
+		const actual = setMediaVolumeRatio(next)
+		if (actual >= 0) {
+			cachedVolume = actual
+			return actual
+		}
+	} catch (_) { }
+	cachedVolume = next
+	return next
+}

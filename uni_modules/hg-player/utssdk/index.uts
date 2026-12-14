@@ -1,0 +1,14 @@
+/**
+ * 跨端占位。Android 优先用 app-android/index.uts。
+ */
+import { GetMediaVolumeRatio, SetMediaVolumeRatio } from './interface.uts'
+
+export type { GetMediaVolumeRatio, SetMediaVolumeRatio } from './interface.uts'
+
+export const getMediaVolumeRatio: GetMediaVolumeRatio = function (): number {
+	return -1
+}
+
+export const setMediaVolumeRatio: SetMediaVolumeRatio = function (_ratio: number): number {
+	return -1
+}

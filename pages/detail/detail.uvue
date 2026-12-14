@@ -46,33 +46,42 @@
 							@ended="onVideoEnded"
 							@error="onPlayError"
 							@timeupdate="onTimeUpdate"
+							@loadedmetadata="onLoadedMetadata"
 							@fullscreenchange="onNativeFullscreenChange"
 						></video>
 						<view v-else class="player-placeholder" :style="playerStyle">
 							<hg-cover :src="detail!.cover" :width="fsCoverW" :height="activePlayerH" :radius="0"></hg-cover>
 							<text class="player-tip">{{playTip}}</text>
 						</view>
-						<!-- 透明手势层：短触暂停/播放，长按 2× -->
+						<!-- 透明手势层：单击暂停/播放、双击左右±10秒、横拖快进退、左滑亮度右滑音量、长按 2× -->
 						<view
-							v-if="playUrl.length > 0 && !seeking"
+							v-if="playUrl.length > 0"
 							class="speed-gesture-layer"
 							:class="customFullscreen ? 'speed-gesture-layer-fs' : ''"
 							@touchstart="onSpeedTouchStart"
+							@touchmove="onSpeedTouchMove"
 							@touchend="onSpeedTouchEnd"
 							@touchcancel="onSpeedTouchCancel"
 							@longpress="onLongPressSpeed"
 						></view>
+						<!-- 手势提示：亮度/音量/快进退 -->
+						<view v-if="gestureHudVisible" class="gesture-hud">
+							<text class="gesture-hud-text">{{gestureHudText}}</text>
+						</view>
 						<!-- 全屏自绘控件：无操作自动隐藏 -->
 						<view v-if="customFullscreen && playUrl.length > 0 && controlsVisible" class="fs-hud">
 							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="onFsHudPlay">
 								<text class="fs-btn-text">{{videoPlaying ? '暂停' : '播放'}}</text>
+							</view>
+							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="toggleFsOrientation">
+								<text class="fs-btn-text">{{fsLandscape ? '竖屏' : '横屏'}}</text>
 							</view>
 							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="exitCustomFullscreen">
 								<text class="fs-btn-text">退出</text>
 							</view>
 						</view>
 						<view v-else-if="playUrl.length > 0 && controlsVisible" class="fs-btn" hover-class="fs-btn-press" @click.stop="toggleCustomFullscreen">
-							<text class="fs-btn-text">全屏</text>
+							<text class="fs-btn-text">竖屏全屏</text>
 						</view>
 						<view v-if="customFullscreen && !videoPlaying && !speedBoost && playUrl.length > 0" class="center-play" @click.stop="togglePlayPause">
 							<text class="center-play-icon">▶</text>
@@ -82,12 +91,12 @@
 						</view>
 						<!-- 拖动预览：迷你 video 跟手 seek，画面随进度变（封面只作垫底） -->
 						<view v-if="seeking" class="seek-preview" :style="seekPreviewStyle">
-							<view class="seek-preview-frame">
-								<hg-cover :src="detail!.cover" :width="PREVIEW_W" :height="PREVIEW_H" :radius="6"></hg-cover>
+							<view class="seek-preview-frame" :style="'width:' + previewW + 'px;height:' + previewH + 'px'">
+								<hg-cover :src="detail!.cover" :width="previewW" :height="previewH" :radius="6"></hg-cover>
 								<video
 									id="detailSeekPreview"
 									class="seek-preview-video"
-									:style="'width:' + PREVIEW_W + 'px;height:' + PREVIEW_H + 'px'"
+									:style="'width:' + previewW + 'px;height:' + previewH + 'px'"
 									:src="playUrl"
 									:muted="true"
 									:controls="false"
@@ -331,6 +340,11 @@
 	import { getWindowWidth, getWindowHeight, getStatusBarHeight, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
 	import { uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
 	import { loadPlayProgress, savePlayProgress, clearPlayProgress } from '../../common/playback/progress.uts'
+	import {
+		DOUBLE_TAP_MS, GESTURE_LOCK_PX, DOUBLE_TAP_SEEK_SEC,
+		clampNum, dragSeekDelta, refreshBrightness,
+		getBrightnessRatio, setBrightnessRatio, getVolumeRatio, setVolumeRatio
+	} from '../../common/playback/player-gesture.uts'
 	import { DUR_PANEL, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
 
 	refreshLayout()
@@ -339,9 +353,12 @@
 	const HEADER_STRIP_H = 118
 	const CMT_INPUT_H = 56
 	const playerW = ref(getWindowWidth())
-	const playerH = ref(Math.floor(playerW.value * 0.56))
-	/** 应用内全屏：保留页面手势，原生全屏长按倍速无效 */
+	/** 视频宽高比（宽/高）；元数据到之前按竖屏短剧 9:16 预估 */
+	const videoAspect = ref(0.5625)
+	const playerH = ref(240)
+	/** 应用内全屏：保留页面手势，原生全屏长按倍速无效。默认竖屏沉浸，可一键切横屏 */
 	const customFullscreen = ref(false)
+	const fsLandscape = ref(false)
 	/** 进度条 / 全屏按钮：有操作显示，闲置自动藏 */
 	const controlsVisible = ref(true)
 	const CONTROLS_IDLE_MS = 2600
@@ -353,13 +370,12 @@
 	const playerStyle = ref('')
 	const activePlayerH = computed((): number => {
 		if (customFullscreen.value) {
-			const h = getWindowHeight()
-			return h > 0 ? h : playerH.value
+			return fsBoxDims()[1]
 		}
 		return playerH.value
 	})
 	const fsCoverW = computed((): number => {
-		return customFullscreen.value ? getWindowWidth() : playerW.value
+		return customFullscreen.value ? fsBoxDims()[0] : playerW.value
 	})
 	let speedTouchAt = 0
 	const bodyPanelStyle = ref('')
@@ -374,9 +390,8 @@
 	let rateClosing = false
 	let rateAnimTimer: number = 0
 
-	/** 横屏全屏用屏幕长边。原生 video 不跟父级百分比走，宽高必须写在 video 自己身上 */
-	function applyFullscreenBox() {
-		refreshLayout()
+	/** 全屏盒子尺寸：竖屏沉浸取短边为宽，横屏取长边为宽 */
+	function fsBoxDims(): number[] {
 		const info = uni.getWindowInfo()
 		let w = info.screenWidth
 		let h = info.screenHeight
@@ -384,12 +399,35 @@
 			w = getWindowWidth()
 			h = getWindowHeight()
 		}
-		if (w < h) {
-			const tmp = w
-			w = h
-			h = tmp
+		const shortSide = Math.min(w, h)
+		const longSide = Math.max(w, h)
+		if (fsLandscape.value) {
+			return [longSide, shortSide]
 		}
-		const box = 'width:' + w + 'px;height:' + h + 'px;'
+		return [shortSide, longSide]
+	}
+
+	/** 内嵌播放区高度：按视频比例撑高，竖片不再缩成小窗；给选集区留底 */
+	function inlinePlayerH(): number {
+		const w = playerW.value
+		const winH = getWindowHeight()
+		let h = w / videoAspect.value
+		const cap = winH > 0 ? Math.max(w * 0.56, Math.min(winH * 0.56, winH - 400)) : w * 1.2
+		if (h > cap) {
+			h = cap
+		}
+		const floorH = w * 0.42
+		if (h < floorH) {
+			h = floorH
+		}
+		return Math.floor(h)
+	}
+
+	/** 原生 video 不跟父级百分比走，宽高必须写在 video 自己身上 */
+	function applyFullscreenBox() {
+		refreshLayout()
+		const dims = fsBoxDims()
+		const box = 'width:' + dims[0] + 'px;height:' + dims[1] + 'px;'
 		playerBlockStyle.value = box
 		playerWrapStyle.value = box
 		playerStyle.value = box
@@ -409,7 +447,7 @@
 		refreshLayout()
 		refreshTypeScale()
 		playerW.value = getWindowWidth()
-		playerH.value = Math.floor(playerW.value * 0.56)
+		playerH.value = inlinePlayerH()
 		const winH = getWindowHeight()
 		const statusH = getStatusBarHeight()
 		detailNavStyle.value = 'padding-top:' + statusH + 'px;height:' + (statusH + DETAIL_NAV_H) + 'px;'
@@ -470,9 +508,9 @@
 	const seekRatio = ref(0)
 	const PROG_PAD = 16
 	const PROG_THUMB = 12
-	/** 详情播放器偏横版矮窗，预览用 16:9 小图 */
-	const PREVIEW_W = 120
-	const PREVIEW_H = 68
+	/** 拖动预览尺寸：竖片竖预览，横片横预览，元数据到后切换 */
+	const previewW = ref(68)
+	const previewH = ref(120)
 	let wasPlayingBeforeSeek = false
 	const seekUiRatio = ref(0)
 	const seekPreviewLeft = ref(0)
@@ -504,12 +542,12 @@
 		return 'width:' + (displayRatio.value * 100) + '%'
 	})
 	const progThumbStyle = computed((): string => {
-		const trackW = playerW.value - PROG_PAD * 2
+		const trackW = (customFullscreen.value ? fsBoxDims()[0] : playerW.value) - PROG_PAD * 2
 		const x = displayRatio.value * trackW - PROG_THUMB / 2
 		return 'left:' + x + 'px'
 	})
 	const seekPreviewStyle = computed((): string => {
-		return 'transform:translateX(' + seekPreviewLeft.value + 'px)'
+		return 'transform:translateX(' + seekPreviewLeft.value + 'px);width:' + previewW.value + 'px'
 	})
 
 	const liked = ref(false)
@@ -707,10 +745,10 @@
 		const ratio = clampSeekRatio(r)
 		seekUiRatio.value = ratio
 		seekRatio.value = ratio
-		const trackW = playerW.value - PROG_PAD * 2
-		let left = PROG_PAD + ratio * trackW - PREVIEW_W / 2
+		const trackW = (customFullscreen.value ? fsBoxDims()[0] : playerW.value) - PROG_PAD * 2
+		let left = PROG_PAD + ratio * trackW - previewW.value / 2
 		const minL = PROG_PAD
-		const maxL = playerW.value - PROG_PAD - PREVIEW_W
+		const maxL = (customFullscreen.value ? fsBoxDims()[0] : playerW.value) - PROG_PAD - previewW.value
 		if (left < minL) {
 			left = minL
 		}
@@ -723,7 +761,7 @@
 
 	function ratioFromPageX(pageX: number): number {
 		const left = PROG_PAD
-		const w = playerW.value - PROG_PAD * 2
+		const w = (customFullscreen.value ? fsBoxDims()[0] : playerW.value) - PROG_PAD * 2
 		if (w <= 0) {
 			return 0
 		}
@@ -746,6 +784,20 @@
 		try {
 			if (e.changedTouches.length > 0) {
 				return e.changedTouches[0].pageX
+			}
+		} catch (_) { }
+		return 0
+	}
+
+	function touchPageY(e: UniTouchEvent): number {
+		try {
+			if (e.touches.length > 0) {
+				return e.touches[0].pageY
+			}
+		} catch (_) { }
+		try {
+			if (e.changedTouches.length > 0) {
+				return e.changedTouches[0].pageY
 			}
 		} catch (_) { }
 		return 0
@@ -963,6 +1015,31 @@
 		} catch (_) { }
 	}
 
+	function onLoadedMetadata(e: any) {
+		try {
+			const d = e.detail
+			if (d != null && d.duration != null && d.duration > 0) {
+				playDuration.value = d.duration as number
+			}
+			if (d != null && d.width != null && d.height != null && d.width > 0 && d.height > 0) {
+				const aspect = (d.width as number) / (d.height as number)
+				if (aspect > 0.2 && aspect < 5) {
+					videoAspect.value = aspect
+					if (aspect < 1) {
+						previewW.value = 68
+						previewH.value = 120
+					} else {
+						previewW.value = 120
+						previewH.value = 68
+					}
+					if (!customFullscreen.value) {
+						syncDetailLayout()
+					}
+				}
+			}
+		} catch (_) { }
+	}
+
 	function onVideoEnded() {
 		videoPlaying.value = false
 		clearPlayProgress(videoId.value, currentEp.value)
@@ -987,7 +1064,7 @@
 				const page = pages[pages.length - 1]
 				if (enter) {
 					page.setPageStyle({
-						pageOrientation: 'landscape',
+						pageOrientation: fsLandscape.value ? 'landscape' : 'portrait',
 						hideStatusBar: true,
 						hideBottomNavigationIndicator: true
 					} as UTSJSONObject)
@@ -1034,6 +1111,7 @@
 		endSpeedBoost()
 		speedGestureActive = false
 		speedLongPressFired = false
+		fsLandscape.value = false
 		customFullscreen.value = true
 		bumpControls(true)
 		applyFullscreenBox()
@@ -1055,6 +1133,7 @@
 		speedGestureActive = false
 		speedLongPressFired = false
 		customFullscreen.value = false
+		fsLandscape.value = false
 		bumpControls(true)
 		playerStyle.value = 'width:100%;height:' + playerH.value + 'px;'
 		applyFullscreenChrome(false)
@@ -1064,6 +1143,27 @@
 		setTimeout(() => {
 			relayoutAfterOrient()
 		}, 480)
+	}
+
+	/** 全屏内一键横竖切换：只转方向重排布局，不销毁 video */
+	function toggleFsOrientation() {
+		if (!customFullscreen.value) {
+			return
+		}
+		clearSpeedHoldTimer()
+		endSpeedBoost()
+		speedGestureActive = false
+		speedLongPressFired = false
+		fsLandscape.value = !fsLandscape.value
+		bumpControls(true)
+		applyFullscreenBox()
+		applyFullscreenChrome(true)
+		setTimeout(() => {
+			relayoutAfterOrient()
+		}, 280)
+		setTimeout(() => {
+			relayoutAfterOrient()
+		}, 700)
 	}
 
 	function toggleCustomFullscreen() {
@@ -1145,7 +1245,7 @@
 	}
 
 	function beginSpeedBoost() {
-		if (!speedGestureActive || playUrl.value.length == 0 || speedBoost.value || seeking.value) {
+		if (!speedGestureActive || playUrl.value.length == 0 || speedBoost.value || seeking.value || gestureMode != 0) {
 			return
 		}
 		speedLongPressFired = true
@@ -1163,7 +1263,133 @@
 		applyBoostRate()
 	}
 
-	function onSpeedTouchStart() {
+	// ---- 播放器手势：单击 / 双击左右±10秒 / 横拖快进退 / 左亮度右音量 / 长按2× ----
+	const gestureHudText = ref('')
+	const gestureHudVisible = ref(false)
+	let gestureHudTimer: number = 0
+	/** 0 未判定 / 1 横拖快进退 / 2 亮度 / 3 音量 */
+	let gestureMode = 0
+	let gDownX = 0
+	let gDownY = 0
+	let gLastX = 0
+	let gLastY = 0
+	let gScreenW = 0
+	let gScreenH = 0
+	let gStartCurrent = 0
+	let gStartBright = 0
+	let gStartVol = 0
+	let gDragTarget = -1
+	let lastPreviewSeekMs = 0
+	let tapTimer: number = 0
+	let lastTapZone = -1
+	let accumSeekDelta = 0
+	let lastAccumAt = 0
+
+	function showGestureHud(text: string, hideMs: number = 700) {
+		gestureHudText.value = text
+		gestureHudVisible.value = true
+		if (gestureHudTimer != 0) {
+			clearTimeout(gestureHudTimer)
+		}
+		gestureHudTimer = setTimeout(() => {
+			gestureHudTimer = 0
+			gestureHudVisible.value = false
+		}, hideMs) as number
+	}
+
+	function clearGestureTimers() {
+		if (tapTimer != 0) {
+			clearTimeout(tapTimer)
+			tapTimer = 0
+		}
+		if (gestureHudTimer != 0) {
+			clearTimeout(gestureHudTimer)
+			gestureHudTimer = 0
+		}
+		gestureHudVisible.value = false
+		lastTapZone = -1
+		gestureMode = 0
+	}
+
+	/** 0 左 / 1 中 / 2 右 */
+	function tapZoneOf(x: number): number {
+		if (gScreenW <= 0) {
+			return 1
+		}
+		if (x < gScreenW / 3) {
+			return 0
+		}
+		if (x > gScreenW * 2 / 3) {
+			return 2
+		}
+		return 1
+	}
+
+	function seekToClamped(t: number) {
+		const dur = playDuration.value
+		if (dur <= 0) {
+			return
+		}
+		const target = clampNum(t, 0, Math.max(0, dur - 0.5))
+		try {
+			const ctx = uni.createVideoContext('detailPlayer')
+			ctx.seek(target)
+		} catch (err) {
+			console.log('[detail] gesture seek ' + err)
+		}
+		playCurrent.value = target
+		persistProgress(true)
+	}
+
+	function doubleTapSeek(zone: number) {
+		if (playDuration.value <= 0) {
+			return
+		}
+		const delta = zone == 2 ? DOUBLE_TAP_SEEK_SEC : -DOUBLE_TAP_SEEK_SEC
+		const now = Date.now()
+		if (now - lastAccumAt > 900 || (accumSeekDelta > 0) != (delta > 0)) {
+			accumSeekDelta = 0
+		}
+		accumSeekDelta += delta
+		lastAccumAt = now
+		seekToClamped(playCurrent.value + delta)
+		showGestureHud((accumSeekDelta > 0 ? '快进 +' : '后退 ') + Math.abs(accumSeekDelta) + '秒', 700)
+		haptic('light')
+	}
+
+	function singleTapAction() {
+		// 控件已藏：先唤出，不打断播放；已显示则单击暂停/播放
+		if (!controlsVisible.value) {
+			bumpControls(true)
+		} else {
+			togglePlayPause()
+			bumpControls(true)
+		}
+	}
+
+	/** 单击延迟判定：等双击窗口过完才执行，保证双击不误暂停 */
+	function handleTap(zone: number) {
+		if (tapTimer != 0) {
+			clearTimeout(tapTimer)
+			tapTimer = 0
+			const prevZone = lastTapZone
+			lastTapZone = -1
+			if (zone != 1 && prevZone != 1) {
+				doubleTapSeek(zone)
+			} else {
+				singleTapAction()
+			}
+			return
+		}
+		lastTapZone = zone
+		tapTimer = setTimeout(() => {
+			tapTimer = 0
+			lastTapZone = -1
+			singleTapAction()
+		}, DOUBLE_TAP_MS) as number
+	}
+
+	function onSpeedTouchStart(e: UniTouchEvent) {
 		if (playUrl.value.length == 0 || playLoading.value || seeking.value) {
 			speedGestureActive = false
 			return
@@ -1171,6 +1397,16 @@
 		speedGestureActive = true
 		speedLongPressFired = false
 		speedTouchAt = Date.now()
+		gestureMode = 0
+		gDownX = touchPageX(e)
+		gDownY = touchPageY(e)
+		gLastX = gDownX
+		gLastY = gDownY
+		gScreenW = customFullscreen.value ? fsBoxDims()[0] : playerW.value
+		gScreenH = activePlayerH.value
+		gStartCurrent = playCurrent.value
+		gDragTarget = -1
+		refreshBrightness()
 		clearSpeedHoldTimer()
 		speedHoldTimer = setTimeout(() => {
 			speedHoldTimer = 0
@@ -1178,34 +1414,99 @@
 		}, SPEED_HOLD_MS) as number
 	}
 
+	function onSpeedTouchMove(e: UniTouchEvent) {
+		if (!speedGestureActive || speedBoost.value || speedLongPressFired) {
+			return
+		}
+		gLastX = touchPageX(e)
+		gLastY = touchPageY(e)
+		const dx = gLastX - gDownX
+		const dy = gLastY - gDownY
+		if (gestureMode == 0) {
+			if (Math.abs(dx) < GESTURE_LOCK_PX && Math.abs(dy) < GESTURE_LOCK_PX) {
+				return
+			}
+			clearSpeedHoldTimer()
+			if (Math.abs(dx) >= Math.abs(dy)) {
+				if (playDuration.value <= 0) {
+					gestureMode = 4
+					return
+				}
+				gestureMode = 1
+				wasPlayingBeforeSeek = videoPlaying.value
+				seeking.value = true
+				syncSeekPreviewUi(playDuration.value > 0 ? gStartCurrent / playDuration.value : 0)
+			} else if (gDownX < gScreenW / 2) {
+				gestureMode = 2
+				gStartBright = getBrightnessRatio()
+			} else {
+				gestureMode = 3
+				gStartVol = getVolumeRatio()
+			}
+		}
+		if (gestureMode == 1) {
+			const delta = dragSeekDelta(dx, gScreenW)
+			const target = clampNum(gStartCurrent + delta, 0, Math.max(0, playDuration.value - 0.5))
+			gDragTarget = target
+			syncSeekPreviewUi(playDuration.value > 0 ? target / playDuration.value : 0)
+			const now = Date.now()
+			if (now - lastPreviewSeekMs >= 90) {
+				lastPreviewSeekMs = now
+				seekPreviewPlayer(target)
+			}
+			const rounded = Math.round(delta)
+			showGestureHud((rounded >= 0 ? '快进 +' : '后退 ') + Math.abs(rounded) + '秒  ' + formatTime(target), 1200)
+		} else if (gestureMode == 2) {
+			const span = gScreenH > 0 ? gScreenH * 0.7 : 400
+			const ratio = setBrightnessRatio(gStartBright - dy / span)
+			showGestureHud('亮度 ' + Math.round(ratio * 100) + '%', 1200)
+		} else if (gestureMode == 3) {
+			const span = gScreenH > 0 ? gScreenH * 0.7 : 400
+			const ratio = setVolumeRatio(gStartVol - dy / span)
+			showGestureHud('音量 ' + Math.round(ratio * 100) + '%', 1200)
+		}
+	}
+
 	function onLongPressSpeed() {
-		if (seeking.value) {
+		if (seeking.value || gestureMode != 0) {
 			return
 		}
 		clearSpeedHoldTimer()
 		beginSpeedBoost()
 	}
 
-	function onSpeedTouchEnd() {
+	function onSpeedTouchEnd(e: UniTouchEvent) {
 		clearSpeedHoldTimer()
 		const boosted = speedBoost.value || speedLongPressFired
 		if (boosted) {
 			endSpeedBoost()
 			bumpControls(true)
 		} else if (speedGestureActive) {
-			const held = Date.now() - speedTouchAt
-			if (held < SPEED_HOLD_MS) {
-				// 控件已藏：先唤出，不打断播放；已显示则短触暂停/播放
-				if (!controlsVisible.value) {
+			if (gestureMode == 1) {
+				// 横拖松手才真正跳，播放/暂停状态保持不变
+				if (gDragTarget >= 0 && Math.abs(gDragTarget - gStartCurrent) >= 0.5) {
+					seekToClamped(gDragTarget)
+				}
+				seeking.value = false
+				wasPlayingBeforeSeek = false
+				showGestureHud(gestureHudText.value, 500)
+				if (controlsVisible.value) {
 					bumpControls(true)
-				} else {
-					togglePlayPause()
-					bumpControls(true)
+				}
+			} else if (gestureMode == 2 || gestureMode == 3) {
+				showGestureHud(gestureHudText.value, 500)
+			} else if (gestureMode == 0) {
+				const held = Date.now() - speedTouchAt
+				const moved = Math.max(Math.abs(gLastX - gDownX), Math.abs(gLastY - gDownY))
+				if (held < SPEED_HOLD_MS && moved < GESTURE_LOCK_PX) {
+					handleTap(tapZoneOf(gDownX))
 				}
 			}
 		}
 		speedGestureActive = false
 		speedLongPressFired = false
+		gestureMode = 0
+		gDragTarget = -1
 	}
 
 	function onSpeedTouchCancel() {
@@ -1213,13 +1514,20 @@
 		if (speedBoost.value || speedLongPressFired) {
 			endSpeedBoost()
 		}
+		if (gestureMode == 1) {
+			seeking.value = false
+			wasPlayingBeforeSeek = false
+		}
 		speedGestureActive = false
 		speedLongPressFired = false
+		gestureMode = 0
+		gDragTarget = -1
 	}
 
 	/** 停声并卸掉 video 节点（原生播放器随节点销毁） */
 	function destroyPlayer() {
 		clearSpeedHoldTimer()
+		clearGestureTimers()
 		clearControlsHideTimer()
 		speedGestureActive = false
 		speedLongPressFired = false
@@ -1553,6 +1861,7 @@
 
 	onShow(() => {
 		syncDetailLayout()
+		refreshBrightness()
 		pageVisible.value = true
 		// 详情非 Tab 页：收起液态玻璃，避免挡住播放器底部控件
 		try {
@@ -1567,6 +1876,7 @@
 	})
 
 	onHide(() => {
+		clearGestureTimers()
 		exitCustomFullscreen()
 		endSpeedBoost()
 		persistProgress(true)
@@ -1582,6 +1892,7 @@
 
 	onUnload(() => {
 		clearControlsHideTimer()
+		clearGestureTimers()
 		exitCustomFullscreen()
 		endSpeedBoost()
 		persistProgress(true)
@@ -1793,6 +2104,25 @@
 	.player-tip {
 		position: absolute; color: #ffffff; font-size: 13px;
 		background-color: rgba(0, 0, 0, 0.5); padding: 8px 12px; border-radius: 8px;
+	}
+	.gesture-hud {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 42%;
+		align-items: center;
+		z-index: 30;
+	}
+	.gesture-hud-text {
+		color: #F2F3F5;
+		font-size: 15px;
+		font-weight: bold;
+		background-color: rgba(0, 0, 0, 0.6);
+		padding: 8px 18px;
+		border-radius: 16px;
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(232, 194, 122, 0.55);
 	}
 	.speed-badge {
 		position: absolute;

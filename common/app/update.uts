@@ -4,6 +4,11 @@ let busy = false
 
 /** manual 为 true 时，已是最新或检查失败会提示 */
 export function checkAppUpdate(manual: boolean) {
+	// 改版包：不走官方更新，避免覆盖改动或签名冲突
+	if (manual) {
+		uni.showToast({ title: '改版包不走官方更新', icon: 'none' })
+	}
+	return
 	// #ifdef APP-ANDROID
 	if (busy) {
 		return

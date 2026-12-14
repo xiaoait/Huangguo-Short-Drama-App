@@ -1,0 +1,10 @@
+import { GetMediaVolumeRatio, SetMediaVolumeRatio } from '../interface.uts'
+import { HgPlayerVolume } from 'uts.sdk.modules.hgPlayer'
+
+export const getMediaVolumeRatio: GetMediaVolumeRatio = function (): number {
+	return HgPlayerVolume.getRatio() as number
+}
+
+export const setMediaVolumeRatio: SetMediaVolumeRatio = function (ratio: number): number {
+	return HgPlayerVolume.setRatio(ratio) as number
+}
