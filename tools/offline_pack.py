@@ -194,20 +194,68 @@ dependencies {{
             "__UNI__HelloUniAppX", APP_ID), encoding="utf-8")
     # uniappx 依赖去掉 demo 模块
     ux_gradle = build / "uniappx" / "build.gradle"
-    g = ux_gradle.read_text(encoding="utf-8")
-    g = re.sub(r"\s*implementation project\(':[^']+'\)", "", g)
-    # 去掉地图/推送/支付/微信/相机/mlkit/leakcanary 等无关 maven 依赖
-    drop = ("tencent.map", "getui", "alipay", "wechat", "camera",
-            "mlkit", "leakcanary", "amap", "qiniu", "juniversalchardet",
-            "exoplayer-core:2.", "huawei.hms")
-    g = "\n".join(line for line in g.splitlines()
-                  if not any(k in line for k in drop))
-    # fileTree 全量 aar 换白名单
-    g = re.sub(r"implementation fileTree\(\s*dir: '\.\./\.\./SDK/libs',\s*include: \['\*\.aar'[^)]*\)",
-               "\n".join(f"implementation files('../../SDK/libs/{n}')"
-                          for n in keep_aars
-                          if n != "app-runtime-release.aar"), g, flags=re.S)
-    ux_gradle.write_text(g, encoding="utf-8")
+    ux_aars = "\n".join(
+        f"    implementation files('../../SDK/libs/{n}')"
+        for n in keep_aars)
+    ux_gradle.write_text(f"""plugins {{
+    alias(libs.plugins.android.library)
+    id 'io.dcloud.uts.kotlin'
+    id 'io.dcloud.uts.auto-register'
+}}
+
+android {{
+    namespace 'com.example.xv_native_project'
+    compileSdk {{ version = release(36) }}
+    defaultConfig {{ minSdk 23 }}
+    buildTypes {{
+        release {{ optimization {{ enable false }} }}
+    }}
+    compileOptions {{
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }}
+    androidResources {{
+        noCompress "uni-app-x-framework-vapor", "uni-app-x-framework-vapor-dev", "js"
+        ignoreAssetsPattern '!.svn:!.git:.*:!CVS:!thumbs.db:!picasa.ini:!*.scc:*~'
+    }}
+    packagingOptions {{
+        pickFirst 'lib/*/libstlport_shared.so'
+        pickFirst 'lib/*/libc++_shared.so'
+        jniLibs {{ useLegacyPackaging false }}
+    }}
+}}
+
+dependencies {{
+    implementation "androidx.tracing:tracing-ktx:1.3.0"
+    implementation "androidx.core:core-ktx:1.10.1"
+    implementation "androidx.appcompat:appcompat:1.6.1"
+    implementation "androidx.constraintlayout:constraintlayout:2.2.1"
+    implementation "androidx.exifinterface:exifinterface:1.3.6"
+    implementation "com.google.android.material:material:1.10.0"
+    implementation "org.jetbrains.kotlin:kotlin-reflect:2.2.0"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
+    implementation "com.facebook.fresco:fresco:3.4.0"
+    implementation "com.facebook.fresco:animated-base:3.4.0"
+    implementation "com.facebook.fresco:animated-gif:3.4.0"
+    implementation "com.facebook.fresco:animated-webp:3.4.0"
+    implementation "com.facebook.fresco:webpsupport:3.4.0"
+    implementation "com.facebook.fresco:imagepipeline:3.4.0"
+    implementation "com.facebook.fresco:drawee:3.4.0"
+    implementation "com.facebook.fresco:middleware:3.4.0"
+    implementation "com.caverock:androidsvg:1.4"
+    implementation "com.alibaba:fastjson:1.2.83"
+    implementation "com.github.getActivity:XXPermissions:18.63"
+    implementation "androidx.profileinstaller:profileinstaller:1.4.1"
+    implementation "com.squareup.okhttp3:okhttp:3.12.12"
+    implementation "androidx.activity:activity-ktx:1.9.2"
+    implementation "androidx.media3:media3-exoplayer:1.8.0"
+    implementation "androidx.media3:media3-exoplayer-hls:1.8.0"
+    implementation "androidx.webkit:webkit:1.6.0"
+    implementation "com.github.bumptech.glide:glide:4.16.0"
+{ux_aars}
+}}
+""", encoding="utf-8")
 
     # ---- app 模块 ----
     app_dir = build / "app"
@@ -290,6 +338,7 @@ android {{
         versionName "{version_name}"
         ndk {{ abiFilters 'arm64-v8a' }}
         buildFeatures {{ buildConfig true }}
+        manifestPlaceholders = [WX_APPID: '', PUSH_APPID: '', GETUI_APPID: '', GY_APP_ID: '']
         buildConfigField 'String', 'DCLOUDUnionId', '\\"\\"'
         buildConfigField 'String', 'UTSRegisterProviders', '\\"[]\\"'
         buildConfigField 'String[]', 'UTSHooksClassArray', '{{\\"uts.sdk.modules.DCloudUniCrash.CrashHook\\"}}'
