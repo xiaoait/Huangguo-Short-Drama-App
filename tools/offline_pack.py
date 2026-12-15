@@ -118,6 +118,16 @@ def main():
                 '<?xml version="1.0" encoding="utf-8"?>\n'
                 '<manifest xmlns:android="http://schemas.android.com/apk/res/android" />\n',
                 encoding="utf-8")
+            extra_deps = ""
+            cfg = android_dir / "config.json"
+            if cfg.exists():
+                import json as _json
+                try:
+                    deps = _json.loads(cfg.read_text(encoding="utf-8")).get("dependencies", [])
+                except Exception:
+                    deps = []
+                extra_deps = "\n".join(
+                    f'    implementation "{d}"' for d in deps)
             (dest / "build.gradle").write_text(f"""plugins {{
     alias(libs.plugins.android.library)
     id 'io.dcloud.uts.kotlin'
@@ -141,6 +151,7 @@ dependencies {{
     compileOnly "org.jetbrains.kotlin:kotlin-reflect:2.2.0"
     compileOnly "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3"
     compileOnly "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
+{extra_deps}
 }}
 """, encoding="utf-8")
             uts_modules.append(name)
@@ -159,6 +170,18 @@ dependencies {{
         if d.is_dir() and d.name not in keep:
             shutil.rmtree(d)
 
+    # SDK aar 白名单
+    libs_dir = work / "SDK" / "libs"
+    keep_aars = []
+    for f in sorted(libs_dir.iterdir()):
+        low = f.name.lower()
+        if any(k in low for k in EXCLUDE_AAR):
+            continue
+        keep_aars.append(f.name)
+    print("keep aars:", len(keep_aars), flush=True)
+    for n in keep_aars:
+        print("  ", n, flush=True)
+
     # ---- uniappx 模块：换资源、改 appid ----
     assets_apps = build / "uniappx" / "src" / "main" / "assets" / "apps"
     if assets_apps.exists():
@@ -173,6 +196,17 @@ dependencies {{
     ux_gradle = build / "uniappx" / "build.gradle"
     g = ux_gradle.read_text(encoding="utf-8")
     g = re.sub(r"\s*implementation project\(':[^']+'\)", "", g)
+    # 去掉地图/推送/支付/微信/相机/mlkit/leakcanary 等无关 maven 依赖
+    drop = ("tencent.map", "getui", "alipay", "wechat", "camera",
+            "mlkit", "leakcanary", "amap", "qiniu", "juniversalchardet",
+            "exoplayer-core:2.", "huawei.hms")
+    g = "\n".join(line for line in g.splitlines()
+                  if not any(k in line for k in drop))
+    # fileTree 全量 aar 换白名单
+    g = re.sub(r"implementation fileTree\(\s*dir: '\.\./\.\./SDK/libs',\s*include: \['\*\.aar'[^)]*\)",
+               "\n".join(f"implementation files('../../SDK/libs/{n}')"
+                          for n in keep_aars
+                          if n != "app-runtime-release.aar"), g, flags=re.S)
     ux_gradle.write_text(g, encoding="utf-8")
 
     # ---- app 模块 ----
@@ -222,17 +256,6 @@ dependencies {{
 </manifest>
 """, encoding="utf-8")
 
-    # SDK aar 白名单
-    libs_dir = work / "SDK" / "libs"
-    keep_aars = []
-    for f in sorted(libs_dir.iterdir()):
-        low = f.name.lower()
-        if any(k in low for k in EXCLUDE_AAR):
-            continue
-        keep_aars.append(f.name)
-    print("keep aars:", len(keep_aars), flush=True)
-    for n in keep_aars:
-        print("  ", n, flush=True)
     aar_lines = "\n".join(
         f"    implementation files('../../SDK/libs/{n}')" for n in keep_aars
         if n != "app-runtime-release.aar")
