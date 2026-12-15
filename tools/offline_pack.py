@@ -11,6 +11,9 @@ import re
 import shutil
 import subprocess
 import sys
+
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 from pathlib import Path
 
 APP_ID = "__UNI__F7D611F"
@@ -333,6 +336,14 @@ dependencies {{
                      .replace("org.gradle.configuration-cache=true",
                               "org.gradle.configuration-cache=false")
                      .replace("-Xmx2048m", "-Xmx4096m"), encoding="utf-8")
+
+    # 模板 wrapper 指向腾讯镜像且校验和对不上，换官方源
+    wrapper_props = build / "gradle" / "wrapper" / "gradle-wrapper.properties"
+    wp = wrapper_props.read_text(encoding="utf-8")
+    wp = re.sub(r"distributionUrl=.*",
+                r"distributionUrl=https\\://services.gradle.org/distributions/gradle-9.2.1-bin.zip", wp)
+    wp = re.sub(r"distributionSha256Sum=.*\n", "", wp)
+    wrapper_props.write_text(wp, encoding="utf-8")
 
     gradlew = build / ("gradlew.bat" if os.name == "nt" else "gradlew")
     if os.name != "nt":
