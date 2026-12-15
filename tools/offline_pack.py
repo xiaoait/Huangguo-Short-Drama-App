@@ -192,9 +192,39 @@ dependencies {{
     assets_apps.mkdir(parents=True)
     shutil.copytree(app_res, assets_apps / APP_ID)
     ux_manifest = build / "uniappx" / "src" / "main" / "AndroidManifest.xml"
-    ux_manifest.write_text(
-        ux_manifest.read_text(encoding="utf-8").replace(
-            "__UNI__HelloUniAppX", APP_ID), encoding="utf-8")
+    ux_manifest.write_text(f"""<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:name="io.dcloud.uniappxv.UniApplication"
+        android:allowBackup="true"
+        android:debuggable="false"
+        android:supportsRtl="true"
+        android:largeHeap="true"
+        tools:ignore="HardcodedDebugMode"
+        tools:replace="android:allowBackup">
+        <activity
+            android:name="io.dcloud.uniappxv.UniAppActivity"
+            android:configChanges="orientation|keyboardHidden|screenSize|mcc|mnc|fontScale|keyboard|smallestScreenSize|screenLayout|uiMode"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
+            android:windowSoftInputMode="adjustResize"
+            tools:replace="android:exported,android:theme,android:configChanges,android:windowSoftInputMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <meta-data
+            android:name="DCLOUD_UNI_APPID"
+            android:value="{APP_ID}" />
+    </application>
+</manifest>
+""", encoding="utf-8")
     # uniappx 依赖去掉 demo 模块
     ux_gradle = build / "uniappx" / "build.gradle"
     ux_aars = "\n".join(
