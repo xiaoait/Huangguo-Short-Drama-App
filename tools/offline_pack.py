@@ -31,7 +31,10 @@ EXCLUDE_AAR = (
     "v8-inspector", "withicu", "cronet-gms", "aliyun", "faceguard",
     "securitysdk", "funlink", "gdt", "ks_", "ms-sdk", "octopus",
     "open_ad", "advista", "beizi", "baidu", "wind", "wm_ad", "ymdcloud",
-    "pldroid", "nativeobj",
+    "pldroid", "nativeobj", "richtext", "canvas", "editor",
+    "chooselocation", "openlocation", "backgroundaudio", "sse",
+    "zstd", "uni-memory", "createinneraudiocontext", "audio-mp3aac",
+    "uni-media", "opendocument", "sharewithsystem", "getprovider",
 )
 
 
