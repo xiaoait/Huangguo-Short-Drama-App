@@ -2,8 +2,8 @@
 	"name": "黄果短剧·改版",
 	"appid": "__UNI__F7D611F",
 	"description": "黄果短剧 Android 客户端（浏览/搜索/播放）",
-	"versionName": "1.0.19",
-	"versionCode": "119",
+	"versionName": "1.0.20",
+	"versionCode": "120",
 	"uni-app-x": {
 		"vapor": true,
 		"styleIsolationVersion": "2",

@@ -22,9 +22,10 @@ APP_NAME = "黄果短剧·改版"
 
 # 不需要的 SDK aar（广告/支付/登录/推送/地图/人脸/直播/扫码等）
 EXCLUDE_AAR = (
-    "ad", "uniad", "oauth", "payment", "share", "push", "location", "map",
-    "facial", "live-", "barcode", "scan", "camera", "editor", "uasm",
-    "install-wgt", "privacy", "verify", "authentication", "bluetooth",
+    "uniad", "adalliance", "windad", "open_ad", "ks_adsdk",
+    "baidu_mobads", "gromore", "advista", "oauth", "payment", "share", "push", "location", "map",
+    "facial", "live-", "barcode", "scan", "camera", "editor",
+    "install-wgt", "verify", "authentication", "bluetooth",
     "calendar", "compass", "gyroscope", "accelerometer", "recorder",
     "backgroundaudio", "makephonecall", "phonecontact",
     "requestmerchanttransfer", "getprovider", "debug-server",
@@ -105,6 +106,11 @@ def main():
             else:
                 for f in kt_files:
                     shutil.copy2(f, dest / "src" / "main" / "java" / f.name)
+            # 插件自带 res（dock 图标等，漏了文字会偏位）
+            res = android_dir / "res"
+            if res.exists():
+                shutil.copytree(res, dest / "src" / "main" / "res",
+                                dirs_exist_ok=True)
             # 插件自带 libs
             libs = android_dir / "libs"
             if libs.exists():
