@@ -41,7 +41,7 @@
 						:src="item.playUrl"
 						:initial-time="idx == current ? videoInitialTime : 0"
 						:autoplay="idx == current && !paused"
-						:loop="true"
+						:loop="!seriesMode || !autoNext"
 						:controls="false"
 						:show-center-play-btn="false"
 						:enable-progress-gesture="false"
@@ -51,6 +51,7 @@
 						@play="onPlay(idx)"
 						@pause="onPause(idx)"
 						@error="onPlayError(idx)"
+							@ended="onVideoEnded(idx)"
 						@timeupdate="onTimeUpdate(idx, $event)"
 					></video>
 
@@ -256,6 +257,7 @@
 		clampNum, dragSeekDelta, refreshBrightness,
 		getBrightnessRatio, setBrightnessRatio, getVolumeRatio, setVolumeRatio
 	} from '../../common/playback/player-gesture.uts'
+	import { getAutoNext } from '../../common/playback/settings.uts'
 	import {
 		EASE_DRAWER, EASE_OUT,
 		DUR_SHEET_IN, DUR_SHEET_OUT, DUR_SHEET_SNAP,
@@ -342,6 +344,7 @@
 	const current = ref(0)
 	/** false=推荐流；true=某部剧的分集竖滑 */
 	const seriesMode = ref(false)
+	const autoNext = ref(getAutoNext())
 	let feedSnapshot: SwipeItem[] = [] as SwipeItem[]
 	let feedCurrent = 0
 	let feedPage = 1
@@ -1652,6 +1655,17 @@
 		}
 	}
 
+	function onVideoEnded(idx: number) {
+		if (!seriesMode.value || !autoNext.value || idx != current.value) {
+			return
+		}
+		if (idx + 1 < items.value.length) {
+			current.value = idx + 1
+		} else {
+			uni.showToast({ title: '已播完', icon: 'none' })
+		}
+	}
+
 	function onPlayError(idx: number) {
 		patchItem(idx, (x) => {
 			x.playUrl = ''
@@ -2151,6 +2165,7 @@
 	})
 
 	onShow(() => {
+		autoNext.value = getAutoNext()
 		syncSwipeLayout()
 		pageVisible.value = true
 		refreshBrightness()

@@ -76,6 +76,9 @@
 							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="toggleFsOrientation">
 								<text class="fs-btn-text">{{fsLandscape ? '竖屏' : '横屏'}}</text>
 							</view>
+							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="toggleAutoNext">
+								<text class="fs-btn-text">{{autoNext ? '连播开' : '连播关'}}</text>
+							</view>
 							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="toggleFillMode">
 								<text class="fs-btn-text">{{fillMode ? '完整' : '铺满'}}</text>
 							</view>
@@ -327,6 +330,8 @@
 	import { getWindowWidth, getWindowHeight, getStatusBarHeight, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
 	import { uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
 	import { loadPlayProgress, savePlayProgress, clearPlayProgress } from '../../common/playback/progress.uts'
+	import { getAutoNext, setAutoNext } from '../../common/playback/settings.uts'
+	import { failoverToNextEndpoint } from '../../common/http/endpoint-probe.uts'
 	import {
 		DOUBLE_TAP_MS, GESTURE_LOCK_PX, DOUBLE_TAP_SEEK_SEC,
 		clampNum, dragSeekDelta, refreshBrightness,
@@ -349,6 +354,8 @@
 	const drawerOpen = ref(false)
 	/** true=铺满裁切 false=完整显示 */
 	const fillMode = ref(false)
+	const autoNext = ref(getAutoNext())
+	let playErrorRetry = 0
 	const fsLandscape = ref(false)
 	/** 进度条 / 全屏按钮：有操作显示，闲置自动藏 */
 	const controlsVisible = ref(true)
@@ -1030,6 +1037,33 @@
 		clearPlayProgress(videoId.value, currentEp.value)
 		playCurrent.value = 0
 		resumeInitialTime.value = 0
+		if (!autoNext.value || detail.value == null) {
+			return
+		}
+		const eps = detail.value!.episodes
+		let next = 0
+		for (let i = 0; i < eps.length; i++) {
+			if (eps[i].epNum > currentEp.value && !eps[i].locked) {
+				next = eps[i].epNum
+				break
+			}
+		}
+		if (next > 0) {
+			uni.showToast({ title: '自动播放第 ' + next + ' 集', icon: 'none' })
+			bumpControls(true)
+			playEpisode(next, true)
+		} else {
+			uni.showToast({ title: '已播完', icon: 'none' })
+			bumpControls(true)
+		}
+	}
+
+	function toggleAutoNext() {
+		autoNext.value = !autoNext.value
+		setAutoNext(autoNext.value)
+		bumpControls(true)
+		haptic('light')
+		uni.showToast({ title: autoNext.value ? '自动连播已开' : '自动连播已关', icon: 'none' })
 	}
 
 	function setPlaybackRate(rate: number) {
@@ -1590,6 +1624,12 @@
 	}
 
 	function onPlayError() {
+		if (playErrorRetry < 2 && failoverToNextEndpoint()) {
+			playErrorRetry = playErrorRetry + 1
+			uni.showToast({ title: '播放失败，自动换线重试', icon: 'none' })
+			playEpisode(currentEp.value, true)
+			return
+		}
 		destroyPlayer()
 		playTip.value = '播放出错，点击选集重试'
 	}
@@ -1818,6 +1858,7 @@
 	}
 
 	function onVideoPlay() {
+		playErrorRetry = 0
 		videoPlaying.value = true
 		// 起播可能重置倍率，倍速中再钉一次
 		if (speedBoost.value) {

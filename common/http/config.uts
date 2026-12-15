@@ -14,7 +14,9 @@ export const HG_ROUTE_RELAYS: string[] = [
 export const HG_ENDPOINTS: string[] = [
 	'https://d2prlw64zv3q3a.cloudfront.net',
 	'https://d2f1636icqru0f.cloudfront.net',
-	'https://huangguoai.com'
+	'https://huangguoai.com',
+	'https://619ad.spvozikpe.cc',
+	'https://db5e.ebjztzjm.cc'
 ]
 
 /** CDN 图片 Referer 仍用主站（文档约定） */

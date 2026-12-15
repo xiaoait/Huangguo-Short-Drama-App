@@ -1,0 +1,18 @@
+/** 播放设置：自动连播（默认开） */
+const AUTO_NEXT_KEY = 'hg_auto_next'
+
+export function getAutoNext(): boolean {
+	try {
+		const v = uni.getStorageSync(AUTO_NEXT_KEY)
+		if (v === false || v === '0' || v === 0) {
+			return false
+		}
+	} catch (_) { }
+	return true
+}
+
+export function setAutoNext(on: boolean): void {
+	try {
+		uni.setStorageSync(AUTO_NEXT_KEY, on ? '1' : '0')
+	} catch (_) { }
+}

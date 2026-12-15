@@ -364,6 +364,14 @@ async function refreshRemoteEndpoints(): Promise<string[]> {
 	for (let i = 0; i < HG_ROUTE_RELAYS.length; i++) {
 		pushUrl(resolveGoHomeUrl(HG_ROUTE_RELAYS[i]))
 	}
+	// 多渠道互备：中转全挂时，从已知域名直拉官方 go-home 名单
+	const cachedBases = loadCachedRemoteEndpoints()
+	for (let i = 0; i < cachedBases.length; i++) {
+		pushUrl(resolveGoHomeUrl(cachedBases[i]))
+	}
+	for (let i = 0; i < HG_ENDPOINTS.length; i++) {
+		pushUrl(resolveGoHomeUrl(HG_ENDPOINTS[i]))
+	}
 
 	for (let i = 0; i < urls.length; i++) {
 		const got = await plainFetchGoHomeUrl(urls[i])
@@ -377,20 +385,45 @@ async function refreshRemoteEndpoints(): Promise<string[]> {
 	return loadCachedRemoteEndpoints()
 }
 
-/** 测速候选：中转名单优先；为空才用内置兜底 */
+/** 测速候选：远程名单与内置兜底取并集，任一渠道挂了不少线 */
 function collectProbeTargets(): string[] {
 	const out: string[] = [] as string[]
 	const remote = loadCachedRemoteEndpoints()
 	for (let i = 0; i < remote.length; i++) {
 		pushUniqueBase(out, remote[i])
 	}
-	if (out.length > 0) {
-		return out
-	}
 	for (let i = 0; i < HG_ENDPOINTS.length; i++) {
 		pushUniqueBase(out, HG_ENDPOINTS[i])
 	}
 	return out
+}
+
+/** 播放失败自动换线：切到候选名单里的下一条，清 edge 会话 */
+export function failoverToNextEndpoint(): boolean {
+	const list = collectProbeTargets()
+	if (list.length < 2) {
+		return false
+	}
+	const cur = getHgBaseUrl()
+	let idx = -1
+	for (let i = 0; i < list.length; i++) {
+		if (list[i] == cur) {
+			idx = i
+			break
+		}
+	}
+	const next = list[(idx + 1) % list.length]
+	if (next == cur) {
+		return false
+	}
+	lineLockedForContent = false
+	const changed = setHgBaseUrl(next)
+	try {
+		clearEdgeSessions()
+	} catch (_) { }
+	lineLockedForContent = true
+	console.log('[endpoint] failover ' + cur + ' -> ' + next)
+	return changed
 }
 
 function buildLatencyList(results: ProbeResult[]): EndpointLatency[] {
