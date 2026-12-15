@@ -22,7 +22,7 @@ APP_NAME = "黄果短剧·改版"
 
 # 不需要的 SDK aar（广告/支付/登录/推送/地图/人脸/直播/扫码等）
 EXCLUDE_AAR = (
-    "uniad", "adalliance", "windad", "open_ad", "ks_adsdk",
+    "uniad", "uni-ad", "adalliance", "windad", "open_ad", "ks_adsdk",
     "baidu_mobads", "gromore", "advista", "oauth", "payment", "share", "push", "location", "map",
     "facial", "live-", "barcode", "scan", "camera", "editor",
     "install-wgt", "verify", "authentication", "bluetooth",
@@ -327,6 +327,12 @@ dependencies {{
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="com.wumian.huangguo.permission.GYRECEIVER" tools:node="remove" />
 
     <application
         android:allowBackup="true"
